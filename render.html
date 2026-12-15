@@ -242,7 +242,9 @@
   window.addEventListener('message', function (event) {
     var data = event.data || {};
     if (data.type === 'INIT') {
-      var payload = data.payload || data;
+      // Per the official toolkit, the INIT message carries the payload at event.data.data
+      // (fall back to .payload / the message itself for other host versions).
+      var payload = data.data || data.payload || data;
       render(mergeSettings(payload));
     }
   });
