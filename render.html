@@ -125,19 +125,26 @@
       'wskey=' + encodeURIComponent(apiKey),
       'query=*',
       'qf=TYPE:IMAGE',
-      'qf=theme:' + encodeURIComponent(theme),
       'reusability=open',          // only shareable/displayable: PDM, CC0, CC BY, CC BY-SA
       'thumbnail=true',            // must have a displayable preview image
       'rows=' + rows,
       'start=' + start
     ];
+    if (theme) {
+      params.push('qf=theme:' + encodeURIComponent(theme));
+    }
     return API + '?' + params.join('&');
   }
 
   function fetchJson(url) {
     return fetch(url, { headers: { 'Accept': 'application/json' } }).then(function (res) {
-      if (!res.ok) { throw new Error('HTTP ' + res.status); }
-      return res.json();
+      return res.json().catch(function () { return null; }).then(function (body) {
+        if (!res.ok) {
+          var detail = body && body.message ? body.message : '';
+          throw new Error('HTTP ' + res.status + (detail ? ': ' + detail : ''));
+        }
+        return body;
+      });
     });
   }
 
@@ -191,9 +198,12 @@
 
     var theme = pickThemeCode(settings.categories);
     var attempts = 0;
+    var lastError = '';
 
     function tryFetch() {
       attempts += 1;
+      // vary the category per attempt; on the last attempt drop the category filter entirely
+      if (attempts > 1) { theme = attempts >= 3 ? null : pickThemeCode(settings.categories); }
       fetchRandomRecord(settings.apiKey, theme)
         .then(function (data) {
           var item = data && data.items && data.items[0];
@@ -227,10 +237,11 @@
           markLoaded();
         })
         .catch(function (err) {
+          lastError = (err && err.message) ? err.message : String(err);
           if (attempts < 3) {
             tryFetch();
           } else {
-            showMessage('Could not load an image from Europeana. Check the API key and categories, then refresh.');
+            showMessage('Could not load an image from Europeana (' + lastError + '). Check the API key, then refresh.');
             markLoaded();
           }
         });
