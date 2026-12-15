@@ -98,20 +98,17 @@
   function mergeSettings(payload) {
     var s = {};
     Object.keys(DEFAULTS).forEach(function (k) { s[k] = DEFAULTS[k]; });
-    if (payload && payload.settings) {
-      Object.keys(payload.settings).forEach(function (k) {
-        if (payload.settings[k] !== undefined && payload.settings[k] !== null && payload.settings[k] !== '') {
-          s[k] = payload.settings[k];
+    // Settings arrive at payload.meta.pluginSettings (toolkit getSettings() reads the same path).
+    var sources = [];
+    if (payload && payload.meta && payload.meta.pluginSettings) { sources.push(payload.meta.pluginSettings); }
+    if (payload && payload.settings) { sources.push(payload.settings); }
+    sources.forEach(function (src) {
+      Object.keys(src).forEach(function (k) {
+        if (src[k] !== undefined && src[k] !== null && src[k] !== '') {
+          s[k] = src[k];
         }
       });
-    }
-    if (payload && payload.nativeSettings) {
-      Object.keys(payload.nativeSettings).forEach(function (k) {
-        if (s[k] === DEFAULTS[k] && payload.nativeSettings[k] !== undefined) {
-          s[k] = payload.nativeSettings[k];
-        }
-      });
-    }
+    });
     return s;
   }
 
