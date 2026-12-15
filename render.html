@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Europeana</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100vw;
+    height: 100vh;
+    overflow: hidden;
+    background: #ffffff;
+    font-family: Georgia, 'Times New Roman', serif;
+  }
+  #stage {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100vh;
+  }
+  #stage img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover; /* fills the panel: no empty bars, no stretching */
+    display: block;
+  }
+  #caption {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    padding: 10px 16px;
+    background: rgba(255, 255, 255, 0.88);
+    color: #1a1a1a;
+    font-size: 15px;
+    line-height: 1.35;
+  }
+  #caption .title { font-weight: bold; }
+  #caption .meta { font-size: 12px; color: #444; }
+  #message {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 24px;
+    font-size: 18px;
+    color: #333;
+  }
+  #website-has-loading-element {
+    position: fixed;
+    inset: 0;
+    background: #ffffff;
+  }
+</style>
+</head>
+<body>
+  <div id="website-has-loading-element"></div>
+  <div id="stage" hidden>
+    <img id="picture" alt="" />
+  </div>
+  <div id="caption" hidden></div>
+  <div id="message" hidden></div>
+
+<script>
+(function () {
+  'use strict';
+
+  // Map user-facing category labels (formSchema enum) to Europeana theme codes.
+  var THEME_CODES = {
+    'Archaeology': 'archaeology',
+    'Art': 'art',
+    'Fashion': 'fashion',
+    'Industrial Heritage': 'industrial',
+    'Manuscripts': 'manuscript',
+    'Maps and Geography': 'map',
+    'Migration': 'migration',
+    'Music': 'music',
+    'Natural History': 'nature',
+    'Newspapers': 'newspaper',
+    'Photography': 'photography',
+    'Sport': 'sport',
+    'World War I': 'ww1'
+  };
+
+  var DEFAULTS = {
+    apiKey: '',
+    orientation: 'landscape',
+    categories: ['Art'],
+    showCaption: true
+  };
+
+  var API = 'https://api.europeana.eu/record/v2/search.json';
+
+  function mergeSettings(payload) {
+    var s = {};
+    Object.keys(DEFAULTS).forEach(function (k) { s[k] = DEFAULTS[k]; });
+    if (payload && payload.settings) {
+      Object.keys(payload.settings).forEach(function (k) {
+        if (payload.settings[k] !== undefined && payload.settings[k] !== null && payload.settings[k] !== '') {
+          s[k] = payload.settings[k];
+        }
+      });
+    }
+    if (payload && payload.nativeSettings) {
+      Object.keys(payload.nativeSettings).forEach(function (k) {
+        if (s[k] === DEFAULTS[k] && payload.nativeSettings[k] !== undefined) {
+          s[k] = payload.nativeSettings[k];
+        }
+      });
+    }
+    return s;
+  }
+
+  function pickThemeCode(categories) {
+    var codes = (categories && categories.length ? categories : Object.keys(THEME_CODES))
+      .map(function (c) { return THEME_CODES[c] || c; })
+      .filter(Boolean);
+    if (!codes.length) { codes = ['art']; }
+    return codes[Math.floor(Math.random() * codes.length)];
+  }
+
+  function searchUrl(apiKey, theme, start, rows) {
+    var params = [
+      'wskey=' + encodeURIComponent(apiKey),
+      'query=*',
+      'qf=TYPE:IMAGE',
+      'qf=theme:' + encodeURIComponent(theme),
+      'reusability=open',          // only shareable/displayable: PDM, CC0, CC BY, CC BY-SA
+      'thumbnail=true',            // must have a displayable preview image
+      'rows=' + rows,
+      'start=' + start
+    ];
+    return API + '?' + params.join('&');
+  }
+
+  function fetchJson(url) {
+    return fetch(url, { headers: { 'Accept': 'application/json' } }).then(function (res) {
+      if (!res.ok) { throw new Error('HTTP ' + res.status); }
+      return res.json();
+    });
+  }
+
+  // Two-step random pick: first read resultSize, then fetch one random record.
+  function fetchRandomRecord(apiKey, theme) {
+    return fetchJson(searchUrl(apiKey, theme, 1, 1)).then(function (first) {
+      var total = first.resultSize || 0;
+      var start = 1;
+      if (total > 1) {
+        start = 1 + Math.floor(Math.random() * total);
+      }
+      if (start === 1) { return first; }
+      return fetchJson(searchUrl(apiKey, theme, start, 1));
+    });
+  }
+
+  function firstOf(v) {
+    if (Array.isArray(v)) { return v[0] || ''; }
+    return v || '';
+  }
+
+  function loadImage(src) {
+    return new Promise(function (resolve, reject) {
+      var img = new Image();
+      img.onload = function () { resolve(src); };
+      img.onerror = function () { reject(new Error('image load failed')); };
+      img.src = src;
+    });
+  }
+
+  function showMessage(text) {
+    var m = document.getElementById('message');
+    m.textContent = text;
+    m.hidden = false;
+  }
+
+  function markLoaded() {
+    var loading = document.getElementById('website-has-loading-element');
+    if (loading) { loading.remove(); }
+    var done = document.createElement('div');
+    done.id = 'website-has-loaded';
+    document.body.appendChild(done);
+  }
+
+  function render(settings) {
+    if (!settings.apiKey) {
+      showMessage('Set your Europeana API key in the integration settings.');
+      markLoaded();
+      return;
+    }
+
+    var theme = pickThemeCode(settings.categories);
+    var attempts = 0;
+
+    function tryFetch() {
+      attempts += 1;
+      fetchRandomRecord(settings.apiKey, theme)
+        .then(function (data) {
+          var item = data && data.items && data.items[0];
+          if (!item) { throw new Error('no results'); }
+          var previews = item.edmPreview || [];
+          var src = previews[previews.length - 1] || previews[0];
+          if (!src) { throw new Error('no preview image'); }
+          return loadImage(src).then(function () { return item; });
+        })
+        .then(function (item) {
+          var stage = document.getElementById('stage');
+          var img = document.getElementById('picture');
+          img.src = (item.edmPreview || [])[ (item.edmPreview || []).length - 1 ] || img.src;
+          stage.hidden = false;
+
+          if (settings.showCaption) {
+            var caption = document.getElementById('caption');
+            caption.textContent = '';
+            var title = document.createElement('div');
+            title.className = 'title';
+            title.textContent = firstOf(item.title) || 'Untitled';
+            var meta = document.createElement('div');
+            meta.className = 'meta';
+            var bits = [firstOf(item.dcCreator), firstOf(item.dataProvider), firstOf(item.rights)]
+              .filter(Boolean);
+            meta.textContent = bits.join(' · ');
+            caption.appendChild(title);
+            caption.appendChild(meta);
+            caption.hidden = false;
+          }
+          markLoaded();
+        })
+        .catch(function (err) {
+          if (attempts < 3) {
+            tryFetch();
+          } else {
+            showMessage('Could not load an image from Europeana. Check the API key and categories, then refresh.');
+            markLoaded();
+          }
+        });
+    }
+
+    tryFetch();
+  }
+
+  window.addEventListener('message', function (event) {
+    var data = event.data || {};
+    if (data.type === 'INIT') {
+      var payload = data.payload || data;
+      render(mergeSettings(payload));
+    }
+  });
+})();
+</script>
+</body>
+</html>

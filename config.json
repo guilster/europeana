@@ -1,0 +1,59 @@
+{
+  "name": "Europeana",
+  "version": "1.0.0",
+  "description": "Shows a random freely-licensed image from Europeana on your e-paper device. A new image is picked on every device refresh.",
+  "renderPage": "./render.html",
+  "formSchema": {
+    "type": "object",
+    "properties": {
+      "apiKey": {
+        "type": "string",
+        "title": "Europeana API key",
+        "description": "Your Europeana API key (wskey). Get one free at https://europeana.eu/api/get-api-key"
+      },
+      "orientation": {
+        "type": "string",
+        "title": "Orientation",
+        "enum": ["landscape", "portrait"],
+        "default": "landscape",
+        "description": "Display orientation of the image on the device."
+      },
+      "categories": {
+        "type": "array",
+        "title": "Categories",
+        "description": "Only images from the selected categories are shown.",
+        "items": {
+          "type": "string",
+          "enum": [
+            "Archaeology",
+            "Art",
+            "Fashion",
+            "Industrial Heritage",
+            "Manuscripts",
+            "Maps and Geography",
+            "Migration",
+            "Music",
+            "Natural History",
+            "Newspapers",
+            "Photography",
+            "Sport",
+            "World War I"
+          ]
+        },
+        "default": ["Art"]
+      },
+      "showCaption": {
+        "type": "boolean",
+        "title": "Show caption",
+        "description": "Overlay the image title, creator and license on the picture.",
+        "default": true
+      }
+    },
+    "required": ["apiKey"]
+  },
+  "nativeSettings": {
+    "orientation": "landscape",
+    "categories": ["Art"],
+    "showCaption": true
+  }
+}
