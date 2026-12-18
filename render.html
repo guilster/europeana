@@ -94,6 +94,15 @@
   };
 
   var API = 'https://api.europeana.eu/record/v2/search.json';
+  // A small batch lets us skip items whose image won't load without another request.
+  var ROWS = 20;
+
+  var RIGHTS_LABELS = [
+    [/publicdomain\/mark/, 'Public Domain'],
+    [/publicdomain\/zero/, 'CC0'],
+    [/licenses\/by-sa\//, 'CC BY-SA'],
+    [/licenses\/by\//, 'CC BY']
+  ];
 
   function mergeSettings(payload) {
     var s = {};
@@ -120,18 +129,26 @@
     return codes[Math.floor(Math.random() * codes.length)];
   }
 
-  function searchUrl(apiKey, theme, start, rows) {
+  function searchUrl(apiKey, theme, orientation) {
     var params = [
       'wskey=' + encodeURIComponent(apiKey),
       'query=*',
       'qf=TYPE:IMAGE',
       'reusability=open',          // only shareable/displayable: PDM, CC0, CC BY, CC BY-SA
+      'media=true',                // must have a resolvable media file
       'thumbnail=true',            // must have a displayable preview image
-      'rows=' + rows,
-      'start=' + start
+      'profile=rich',              // include edmIsShownBy (full-size media URL)
+      // Server-side random order over the whole result set. (Random `start` offsets
+      // don't work: the API rejects paging beyond the first 1000 results.)
+      'sort=random',
+      'rows=' + ROWS
     ];
+    if (orientation === 'landscape' || orientation === 'portrait') {
+      params.push('qf=IMAGE_ASPECTRATIO:' + orientation);
+    }
     if (theme) {
-      params.push('qf=theme:' + encodeURIComponent(theme));
+      // theme is a top-level Search API parameter, not a qf field
+      params.push('theme=' + encodeURIComponent(theme));
     }
     return API + '?' + params.join('&');
   }
@@ -140,7 +157,7 @@
     return fetch(url, { headers: { 'Accept': 'application/json' } }).then(function (res) {
       return res.json().catch(function () { return null; }).then(function (body) {
         if (!res.ok) {
-          var detail = body && body.message ? body.message : '';
+          var detail = body && (body.error || body.message) ? (body.error || body.message) : '';
           throw new Error('HTTP ' + res.status + (detail ? ': ' + detail : ''));
         }
         return body;
@@ -148,17 +165,43 @@
     });
   }
 
-  // Two-step random pick: first read resultSize, then fetch one random record.
-  function fetchRandomRecord(apiKey, theme) {
-    return fetchJson(searchUrl(apiKey, theme, 1, 1)).then(function (first) {
-      var total = first.resultSize || 0;
-      var start = 1;
-      if (total > 1) {
-        start = 1 + Math.floor(Math.random() * total);
-      }
-      if (start === 1) { return first; }
-      return fetchJson(searchUrl(apiKey, theme, start, 1));
+  function fetchRandomItems(apiKey, theme, orientation) {
+    return fetchJson(searchUrl(apiKey, theme, orientation)).then(function (data) {
+      return (data && data.items) || [];
     });
+  }
+
+  // Best image for the panel: the full-size media file if the browser can show it,
+  // otherwise the Europeana preview (max ~400px wide, so blurry on the panel).
+  function imageCandidates(item) {
+    var out = [];
+    var full = firstOf(item.edmIsShownBy);
+    // Many full-size URLs have no extension (e.g. ...=s0), so only skip known non-browser formats.
+    if (full && !/\.(tiff?|pdf|jp2|mp4|zip)(\?|$)/i.test(full)) { out.push(full); }
+    var previews = item.edmPreview || [];
+    if (previews.length) { out.push(previews[previews.length - 1]); }
+    return out;
+  }
+
+  function loadFirst(urls) {
+    if (!urls.length) { return Promise.reject(new Error('no displayable image')); }
+    return loadImage(urls[0]).catch(function () { return loadFirst(urls.slice(1)); });
+  }
+
+  // Try items in order until one has an image that actually loads.
+  function pickLoadable(items) {
+    if (!items.length) { return Promise.reject(new Error('no results')); }
+    var item = items[0];
+    return loadFirst(imageCandidates(item))
+      .then(function (src) { return { item: item, src: src }; })
+      .catch(function () { return pickLoadable(items.slice(1)); });
+  }
+
+  function rightsLabel(url) {
+    for (var i = 0; i < RIGHTS_LABELS.length; i++) {
+      if (RIGHTS_LABELS[i][0].test(url)) { return RIGHTS_LABELS[i][1]; }
+    }
+    return url;
   }
 
   function firstOf(v) {
@@ -169,8 +212,9 @@
   function loadImage(src) {
     return new Promise(function (resolve, reject) {
       var img = new Image();
-      img.onload = function () { resolve(src); };
-      img.onerror = function () { reject(new Error('image load failed')); };
+      var timer = setTimeout(function () { img.src = ''; reject(new Error('image timeout')); }, 20000);
+      img.onload = function () { clearTimeout(timer); resolve(src); };
+      img.onerror = function () { clearTimeout(timer); reject(new Error('image load failed')); };
       img.src = src;
     });
   }
@@ -204,19 +248,13 @@
       attempts += 1;
       // vary the category per attempt; on the last attempt drop the category filter entirely
       if (attempts > 1) { theme = attempts >= 3 ? null : pickThemeCode(settings.categories); }
-      fetchRandomRecord(settings.apiKey, theme)
-        .then(function (data) {
-          var item = data && data.items && data.items[0];
-          if (!item) { throw new Error('no results'); }
-          var previews = item.edmPreview || [];
-          var src = previews[previews.length - 1] || previews[0];
-          if (!src) { throw new Error('no preview image'); }
-          return loadImage(src).then(function () { return item; });
-        })
-        .then(function (item) {
+      fetchRandomItems(settings.apiKey, theme, settings.orientation)
+        .then(pickLoadable)
+        .then(function (picked) {
+          var item = picked.item;
           var stage = document.getElementById('stage');
           var img = document.getElementById('picture');
-          img.src = (item.edmPreview || [])[ (item.edmPreview || []).length - 1 ] || img.src;
+          img.src = picked.src;
           stage.hidden = false;
 
           if (settings.showCaption) {
@@ -227,14 +265,17 @@
             title.textContent = firstOf(item.title) || 'Untitled';
             var meta = document.createElement('div');
             meta.className = 'meta';
-            var bits = [firstOf(item.dcCreator), firstOf(item.dataProvider), firstOf(item.rights)]
+            var bits = [firstOf(item.dcCreator), firstOf(item.dataProvider), rightsLabel(firstOf(item.rights))]
               .filter(Boolean);
             meta.textContent = bits.join(' · ');
             caption.appendChild(title);
             caption.appendChild(meta);
             caption.hidden = false;
           }
-          markLoaded();
+          // wait until the visible <img> is decoded before signalling the screenshot
+          return (img.decode ? img.decode() : Promise.resolve())
+            .catch(function () {})
+            .then(markLoaded);
         })
         .catch(function (err) {
           lastError = (err && err.message) ? err.message : String(err);
@@ -250,9 +291,11 @@
     tryFetch();
   }
 
+  var started = false;
   window.addEventListener('message', function (event) {
     var data = event.data || {};
-    if (data.type === 'INIT') {
+    if (data.type === 'INIT' && !started) {
+      started = true;
       // Per the official toolkit, the INIT message carries the payload at event.data.data
       // (fall back to .payload / the message itself for other host versions).
       var payload = data.data || data.payload || data;

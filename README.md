@@ -4,9 +4,10 @@ A [Paperless Paper Open Integration](https://docs.paperlesspaper.de/open-integra
 
 ## Features
 
-- Random image per refresh from the Europeana Search API
+- Random image per refresh from the Europeana Search API (`sort=random`, one request per refresh)
 - Only images that may be shared and displayed (`reusability=open`: Public Domain, CC0, CC BY, CC BY-SA) with a displayable preview
-- Selectable orientation (landscape / portrait)
+- Selectable orientation (landscape / portrait): only images with a matching aspect ratio are picked
+- Uses the full-size image when the browser can display it, falling back to Europeana's preview thumbnail
 - One or more selectable categories (Maps and Geography, Manuscripts, Industrial Heritage, Art, Natural History, Photography, ...)
 - Optional caption overlay (title, creator, provider, license)
 - Image fills the 7-inch panel edge to edge (`object-fit: cover`) — no empty bars, no stretching
